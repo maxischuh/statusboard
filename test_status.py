@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 from PIL import Image
 
 import status
+import configure_traffic
 
 
 class TransitTests(unittest.TestCase):
@@ -197,6 +198,42 @@ class RefreshTests(unittest.TestCase):
 
 
 class CommuteTests(unittest.TestCase):
+    def setUp(self):
+        # Offline tests must never load a key from the device running them.
+        keys = patch("commute.device_key", return_value="")
+        self.addCleanup(keys.stop)
+        keys.start()
+
+    def test_vehicle_hours_use_arrival_time(self):
+        gate = status.Estimate("Office", 15, weekday_hours=(7, 19))
+        for day, hour, minute, closed in [(14, 6, 45, False), (14, 18, 45, True),
+                                          (14, 18, 44, False), (19, 10, 0, True)]:
+            now = datetime(2026, 12, day, hour, minute).timestamp()
+            self.assertEqual(gate.outside_hours(now), closed)
+        with self.assertRaises(ValueError):
+            status.check_routes({"Test": {"minutes": 7, "weekday_hours": (19, 7)}})
+
+    @patch.object(status, "require_runtime_settings")
+    @patch.object(status, "COMMUTES", {"A": {"destination": (51, 13)}, "B": {"destination": (52, 14)}})
+    @patch("configure_traffic.sys.stdin.isatty", return_value=True)
+    @patch("configure_traffic.getpass.getpass", return_value="demo-secret")
+    @patch("configure_traffic.traffic_minutes")
+    @patch("builtins.print")
+    def test_key_verified_before_replacing_and_never_echoed(self, output, query, *_):
+        with TemporaryDirectory() as root:
+            key = Path(root) / "config" / "test.key"
+            with patch("configure_traffic.traffic_key_path", return_value=key):
+                query.side_effect = [20, TimeoutError("demo-secret")]
+                with self.assertRaises(SystemExit) as failure:
+                    configure_traffic.main()
+                self.assertNotIn("demo-secret", str(failure.exception))
+                self.assertFalse(key.exists())
+                query.side_effect = [20, 33]
+                configure_traffic.main()
+                self.assertEqual(key.read_text().strip(), "demo-secret")
+                self.assertEqual(key.stat().st_mode & 0o777, 0o600)
+                self.assertNotIn("demo-secret", str(output.call_args_list))
+
     @patch("requests.get", side_effect=AssertionError("must be offline"))
     def test_baseline_rolls_over_at_midnight(self, get):
         routes = {"Office": {"minutes": 17, "destination": (51, 13)}}

@@ -15,8 +15,8 @@ LON = 13.74
 # Optional driving estimates. Each label maps to a baseline drive in minutes.
 # COMMUTES = {"Office": {"minutes": 25, "destination": (51.10, 13.65)}}
 COMMUTES = {}
-# Leave empty for offline estimates. A key enables traffic queries for routes
-# with a destination, using the rounded origin and the destination coordinates.
+# For live traffic, run python3 configure_traffic.py on the Pi. The key file
+# takes precedence over this optional setting. Without either, ETAs are offline.
 TOMTOM_API_KEY = ""
 
 # Optional RMV departures. Enter up to three public stop names and the minimum

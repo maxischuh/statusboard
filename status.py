@@ -731,13 +731,17 @@ def draw_commutes(draw, estimates, now_ts):
     draw.line((361, top, 778, top), fill=0, width=3)
     label(draw, 361, top + 20, "Arbeitsweg", FONT_HEADING)
     live_count = sum(item.traffic for item in estimates)
-    source = "mit Verkehr" if live_count == len(estimates) else "ohne Live-Verkehr"
+    source = "Live · TomTom" if live_count == len(estimates) else "ohne Live-Verkehr"
     if 0 < live_count < len(estimates):
-        source = "* ohne Live-Verkehr"
+        source = "TomTom · * ohne Live-Daten"
     label(draw, 778, top + 20, source, FONT_SMALL, align="r")
     for i, item in enumerate(estimates):
         y = top + 57 + i * 38
-        label(draw, 361, y, item.label, FONT_BODY, width=188)
+        if item.outside_hours(now_ts):
+            label(draw, 361, y, item.label, FONT_CAPTION, width=135)
+            label(draw, 552, y, "Tor zu", FONT_SMALL, align="r")
+        else:
+            label(draw, 361, y, item.label, FONT_BODY, width=188)
         mark = "*" if live_count and not item.traffic else ""
         label(draw, 659, y, f"{item.minutes} Min.{mark}", FONT_CAPTION, align="r")
         draw.line((673, y + 1, 693, y + 1), fill=0, width=2)
