@@ -137,21 +137,23 @@ RPI_STATUS_LED_NAMES = ("led0", "led1", "ACT", "PWR")
 RESAMPLE_NEAREST = getattr(Image, "Resampling", Image).NEAREST
 
 
-def _load_font(size, weight="Medium"):
-    path = PIC_DIR / "plex" / f"IBMPlexSans-{weight}.otf"
-    return ImageFont.truetype(str(path), size)
+def _load_font(size, weight=540, roundness=65, optical=14):
+    font = ImageFont.truetype(str(PIC_DIR / "allo" / "AlloVariable.ttf"), size)
+    # Allo variable axes in file order: opsz, wght, ROND.
+    font.set_variation_by_axes([optical, weight, roundness])
+    return font
 
 
-FONT_TIME = _load_font(110, "SemiBold")
-FONT_TEMP = _load_font(80, "Medium")
-FONT_TITLE = _load_font(27, "SemiBold")
-FONT_HEADING = _load_font(24, "SemiBold")
-FONT_BODY = _load_font(23, "Text")
-FONT_CAPTION = _load_font(20)
-FONT_SMALL = _load_font(17)
-FONT_DATE = _load_font(22)
-FONT_BADGE = _load_font(20, "SemiBold")
-FONT_DEPARTURE = _load_font(25, "SemiBold")
+FONT_TIME = _load_font(108, 680, 100, 32)
+FONT_TEMP = _load_font(78, 620, 98, 32)
+FONT_TITLE = _load_font(27, 710, 92, 22)
+FONT_HEADING = _load_font(24, 680, 85, 20)
+FONT_BODY = _load_font(22, 490, 65, 17)
+FONT_CAPTION = _load_font(19)
+FONT_SMALL = _load_font(17, 550, 68)
+FONT_DATE = _load_font(21, 570, 76)
+FONT_BADGE = _load_font(20, 690, 82)
+FONT_DEPARTURE = _load_font(24, 675, 84, 20)
 
 
 WMO_DE = {
@@ -588,6 +590,16 @@ def label(draw, x, y, text, font=FONT_BODY, *, align="l", width=None, ink=0):
     draw.text((x, y), text, anchor=align + "m", font=font, fill=ink)
 
 
+def draw_time(draw, y, timestamp, *, large=False):
+    # Fixed digit centers keep colons aligned even when several times contain 1.
+    clock = time.strftime("%H:%M", time.localtime(timestamp))
+    centers = (54, 118, 169, 220, 284) if large else (718, 734, 746, 758, 774)
+    font = FONT_TIME if large else FONT_DEPARTURE
+    for x, digit in zip(centers, clock):
+        lift = (11 if large else 2) if digit == ":" else 0
+        label(draw, x, y - lift, digit, font, align="m")
+
+
 def draw_train(draw, x, y):
     draw.rounded_rectangle((x - 12, y - 14, x + 12, y + 9), radius=5, fill=0)
     draw.rounded_rectangle((x - 9, y - 10, x + 9, y - 2), radius=2, fill=255)
@@ -685,9 +697,7 @@ def draw_forecast(draw, forecast, now_ts):
 
 
 def draw_weather(draw, weather, rain_start, err, now_ts):
-    clock = time.strftime("%H:%M", time.localtime(now_ts))
-    for x, digit in zip((54, 118, 169, 220, 284), clock):
-        label(draw, x, 107 if digit != ":" else 98, digit, FONT_TIME, align="m")
+    draw_time(draw, 110, now_ts, large=True)
     if not weather:
         label(draw, 169, 255, "Wetter nicht verfügbar", align="m")
         label(draw, 169, 292, "Neuer Versuch folgt", FONT_CAPTION, align="m")
@@ -749,8 +759,7 @@ def draw_commutes(draw, estimates, now_ts):
         label(draw, 659, y, f"{item.minutes} Min.{mark}", FONT_CAPTION, align="r")
         draw.line((673, y + 1, 693, y + 1), fill=0, width=2)
         draw.line([(686, y - 5), (693, y + 1), (686, y + 7)], fill=0, width=2)
-        arrival = time.strftime("%H:%M", time.localtime(item.arrival(now_ts)))
-        label(draw, 778, y, arrival, FONT_DEPARTURE, align="r")
+        draw_time(draw, y, item.arrival(now_ts))
     return top
 
 
@@ -787,12 +796,12 @@ def draw_departures(draw, boards, now_ts, commutes=()):
             font = FONT_BADGE if len(row["line"]) <= 3 else FONT_SMALL
             label(draw, 391, y - 1, row["line"], font, align="m", ink=255, width=55)
             label(draw, 433, y, row["destination"], width=265)
-            label(draw, 778, y, time.strftime("%H:%M", time.localtime(row["at"])), FONT_DEPARTURE, align="r")
+            draw_time(draw, y, row["at"])
 
 
 def draw_dashboard(img, weather, rain_start, weather_err, boards, now_ts, commutes=()):
-    draw = ImageDraw.Draw(img)
-    draw.rectangle((0, 0, W, H), fill=255)
+    layer = Image.new("L", (W, H), 255)
+    draw = ImageDraw.Draw(layer)
     date = de_date_local(now_ts)
     date_font = FONT_DATE if text_width(draw, date, FONT_DATE) <= 308 else FONT_CAPTION
     label(draw, 169, 28, date, date_font, align="m")
@@ -800,6 +809,8 @@ def draw_dashboard(img, weather, rain_start, weather_err, boards, now_ts, commut
     draw.line((339, 71, 339, 464), fill=0, width=2)
     draw_weather(draw, weather, rain_start, weather_err, now_ts)
     draw_departures(draw, boards, now_ts, commutes)
+    # Threshold antialiased glyph coverage once, without dithering the panel.
+    img.paste(layer.point(lambda gray: 255 if gray >= 142 else 0, "1"))
 
 
 def simulate_screen(panel_img, scale=2):

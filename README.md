@@ -10,7 +10,7 @@ The Waveshare 7.5" V2 panel displays a German-language clock, local weather and 
 4. For MVV, leave `RMV_STOPS` empty or undefined and paste the MVV monitor embed into `MVV_HTML`. The board sends the configured station IDs to MVV. An active RMV configuration takes precedence over a saved MVV monitor. Leave both empty to skip transit requests.
 5. On Raspberry Pi OS, run `sudo ./setup.sh` to install dependencies and enable SPI. Reboot if prompted. Run `python3 status.py` to use the display.
 
-The physical panel still shows live departures, which can identify the area. Use the offline previews for sharing. Transfer `local_settings.py` separately when moving to another Pi. Keep the bundled [IBM Plex Sans fonts and license](pic/plex/) with the application. After updating an existing installation, run `sudo systemctl restart statusboard.service`.
+The physical panel still shows live departures, which can identify the area. Use the offline previews for sharing. Transfer `local_settings.py` separately when moving to another Pi. Keep the bundled [Allo Variable font and license](pic/allo/) with the application. The board uses [Allo](https://github.com/joshpuckett/allo/tree/966975b4ea954dcdbb8eabd15e4fbfa313433775) by Josh Puckett with rounder clock numerals, fixed time columns and lighter text for destinations. After updating an existing installation, run `sudo systemctl restart statusboard.service`.
 
 ## Leave-now commute estimates
 

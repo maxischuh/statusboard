@@ -86,6 +86,19 @@ class TransitTests(unittest.TestCase):
 
 
 class PanelTests(unittest.TestCase):
+    def test_time_columns_and_long_german_date(self):
+        image = Image.new("1", (800, 480), 255)
+        draw = status.ImageDraw.Draw(image)
+        date = status.de_date_local(datetime(2026, 9, 24).timestamp())
+        self.assertLessEqual(status.text_width(draw, date, status.FONT_CAPTION), 308)
+        for large in (True, False):
+            with patch.object(status, "label") as label:
+                for h, m in [(11, 11), (8, 48)]:
+                    status.draw_time(draw, 100, datetime(2026, 1, 1, h, m).timestamp(), large=large)
+                positions = [call.args[1:3] for call in label.call_args_list]
+                self.assertEqual(len(positions), 10)
+                self.assertEqual(positions[:5], positions[5:])
+
     def test_precipitation_intervals(self):
         amounts = [1] + [0] * 9
         intervals = {"time": [900 * i for i in range(10)], "precipitation": amounts}
