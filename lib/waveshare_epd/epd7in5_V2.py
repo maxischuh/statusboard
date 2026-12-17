@@ -29,6 +29,7 @@
 
 
 import logging
+import time
 from . import epdconfig
 
 # Display resolution
@@ -89,11 +90,14 @@ class EPD:
 
     def ReadBusy(self):
         logger.debug("e-Paper busy")
-        self.send_command(0x71)
-        busy = epdconfig.digital_read(self.busy_pin)
-        while(busy == 0):
+        deadline = time.monotonic() + 60
+        while True:
             self.send_command(0x71)
-            busy = epdconfig.digital_read(self.busy_pin)
+            if epdconfig.digital_read(self.busy_pin):
+                break
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Display busy timeout")
+            epdconfig.delay_ms(10)
         epdconfig.delay_ms(20)
         logger.debug("e-Paper busy release")
 
@@ -316,19 +320,19 @@ class EPD:
         self.ReadBusy()
 
     def display_Partial(self, Image, Xstart, Ystart, Xend, Yend):
-        if((Xstart % 8 + Xend % 8 == 8 & Xstart % 8 > Xend % 8) | Xstart % 8 + Xend % 8 == 0 | (Xend - Xstart)%8 == 0):
-            Xstart = Xstart // 8 * 8
-            Xend = Xend // 8 * 8
-        else:
-            Xstart = Xstart // 8 * 8
-            if Xend % 8 == 0:
-                Xend = Xend // 8 * 8
-            else:
-                Xend = Xend // 8 * 8 + 1
-                
-        Width = (Xend - Xstart) // 8
-        Height = Yend - Ystart
-	
+        # Input is the full packed framebuffer. The controller accepts a
+        # byte-aligned window with no padding between its scanlines.
+        Xstart = (Xstart // 8) * 8
+        Xend = ((Xend + 7) // 8) * 8
+        if not (0 <= Xstart < Xend <= self.width and 0 <= Ystart < Yend <= self.height):
+            raise ValueError("Invalid partial update region")
+        stride = self.width // 8
+        window = bytearray()
+        for y in range(Ystart, Yend):
+            start = y * stride + Xstart // 8
+            end = y * stride + Xend // 8
+            window.extend(value ^ 0xFF for value in Image[start:end])
+
         self.send_command(0x50)
         self.send_data(0xA9)
         self.send_data(0x07)
@@ -348,13 +352,8 @@ class EPD:
         self.send_data ((Yend-1)%256)  #y-end
         self.send_data (0x01)
 
-        image1 = [0xFF] * int(self.width * self.height / 8)
-        for j in range(Height):
-                for i in range(Width):
-                    image1[i + j * Width] = Image[i + j * Width] ^ 0xFF
-
-        self.send_command(0x13)   #Write Black and White image to RAM
-        self.send_data2(image1)
+        self.send_command(0x13)
+        self.send_data2(window)
 
         self.send_command(0x12)
         epdconfig.delay_ms(100)

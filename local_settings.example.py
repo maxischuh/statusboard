@@ -8,9 +8,20 @@ The real file is ignored by git so your private data stays local.
 # Timezone used for the board (run `timedatectl list-timezones` for options).
 TZ = "Europe/Berlin"
 
-# Coordinates for the weather API.
-LAT = 48
-LON = 11
+# Unrelated example coordinates. Replace these only in local_settings.py.
+LAT = 51.05
+LON = 13.74
+
+# Optional driving estimates. Each label maps to a baseline drive in minutes.
+# COMMUTES = {"Office": {"minutes": 25, "destination": (51.10, 13.65)}}
+COMMUTES = {}
+# Leave empty for offline estimates. A key enables traffic queries for routes
+# with a destination, using the rounded origin and the destination coordinates.
+TOMTOM_API_KEY = ""
+
+# Optional RMV departures. Enter up to three public stop names and the minimum
+# walking time in minutes in your private copy. RMV takes precedence over MVV.
+RMV_STOPS = {}
 
 # Paste the MVV monitor HTML snippet below. Leave it blank to skip MVV entirely.
 # You can grab the snippet from https://www.mvv-muenchen.de/ by configuring your stop
@@ -22,10 +33,14 @@ LOG_LEVEL = "INFO"
 
 # Optional display readability tuning. Partial refresh is disabled by default
 # because this panel's partial waveform produces pale text and must remain
-# powered between updates. Quality mode performs a clean full refresh no more
+# powered between updates. Quality mode performs a full refresh no more
 # often than every five minutes, then immediately powers the panel down.
 PARTIAL_REFRESH_ENABLED = False
 DISPLAY_MIN_REFRESH = 5 * 60
+
+# Extra white clear on startup, after recovery, and every sixth full update.
+# Set to 1 if your panel needs a white clear before every frame.
+CLEAR_EVERY = 6
 
 # These settings apply only when PARTIAL_REFRESH_ENABLED is True.
 MAX_PARTIAL_REFRESHES = 5

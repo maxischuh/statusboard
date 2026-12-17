@@ -2,3 +2,7 @@ __pycache__/
 local_settings.py
 .env
 previews/
+local_settings.py.*
+local_settings.py~
+*.pyc
+/live*.png

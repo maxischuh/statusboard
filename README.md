@@ -1,51 +1,51 @@
 # My E-Ink Statusboard
 
-## Overview
-- Python dashboard for the Waveshare 7.5" e-paper (V2) panel.
-- Shows current local weather, smooth 12-hour temperature and precipitation trends, and structured MVV departure data on one integrated screen.
-- Uses clean full-waveform updates in quality mode and powers the panel down between refreshes.
-- Private details (timezone, coordinates, MVV embed) live in `local_settings.py`, which stays out of git.
+The Waveshare 7.5" V2 panel displays a German-language clock, local weather and upcoming departures. The one-bit forecast shows temperatures along the curve and hourly precipitation as bars. The droplet marks the total over the twelve forecast hours.
 
-## Repository Layout
-- `status.py` – main slideshow.
-- `local_settings.example.py` – template for your private configuration (copy to `local_settings.py`).
-- `lib/` – bundled Waveshare display driver (`waveshare_epd`).
-- `pic/` – static assets such as `Font.ttc`.
-- `setup.sh` – installs system packages/drivers on Raspberry Pi OS.
-- `install_service.sh` – registers `status.py` as a systemd service for auto-start on boot.
+## Setup and privacy
 
-## Getting Started
-1. `cp local_settings.example.py local_settings.py` and edit the new file:
-   - Set `TZ`, `LAT`, `LON`.
-   - Paste your MVV monitor HTML snippet (or leave empty to skip MVV).
-2. (Optional) Prepare the Pi: `sudo ./setup.sh`.
-3. Make sure the Python modules (`requests`, `Pillow`, `RPi.GPIO`, `spidev`) are available. `setup.sh` installs the system packages on Raspberry Pi OS.
-4. Run the slideshow manually for a quick check: `python3 status.py`.
+1. On a new installation, copy `local_settings.example.py` to `local_settings.py`. Keep your existing private file when upgrading. Git ignores it and the `previews/` directory.
+2. Set `TZ`, `LAT` and `LON` only in your private file. The weather request sends the timezone and coordinates rounded to two decimal places to Open-Meteo. The board omits the location heading.
+3. For RMV, set `RMV_STOPS` to a dictionary of up to three short Frankfurt stop names and walking times in minutes. For example, `{"Hauptbahnhof": 5, "Hauptwache": 3}` selects departures at least five and three minutes away, respectively. The board sends each stop name to InfraNode with the prefix `Frankfurt (Main)`. Walking times stay local.
+4. For MVV, leave `RMV_STOPS` empty or undefined and paste the MVV monitor embed into `MVV_HTML`. The board sends the configured station IDs to MVV. An active RMV configuration takes precedence over a saved MVV monitor. Leave both empty to skip transit requests.
+5. On Raspberry Pi OS, run `sudo ./setup.sh` to install dependencies and enable SPI. Reboot if prompted. Run `python3 status.py` to use the display.
 
-## Preview Layouts
-Generate deterministic PNG previews without display hardware or network access:
+The physical panel still shows live departures, which can identify the area. Use the offline previews for sharing. Transfer `local_settings.py` separately when moving to another Pi. Keep the bundled [IBM Plex Sans fonts and license](pic/plex/) with the application. After updating an existing installation, run `sudo systemctl restart statusboard.service`.
+
+## Leave-now commute estimates
+
+The optional **Arbeitsweg** section shows travel minutes and the arrival time if you leave at the displayed time. Set up to two routes in `local_settings.py` using labels you are comfortable showing on the panel.
+
+```python
+COMMUTES = {
+    "Office": {"minutes": 25, "destination": (51.10, 13.65)},
+    "Studio": {"minutes": 18},
+}
+```
+
+- With no key, the board uses the driving minutes you supply and calculates arrival locally. No routing requests are sent. The sample values are illustrative. To estimate a baseline, you can use [OpenStreetMap directions](https://www.openstreetmap.org/directions) between public landmarks. Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). [Suggest a correction](https://www.openstreetmap.org/fixthemap).
+- For optional live traffic, set `TOMTOM_API_KEY` in the private settings. For each route with a destination, the board requests a [TomTom driving time](https://docs.tomtom.com/routing-api/documentation/tomtom-maps/v1/calculate-route) at most once every five minutes. It sends the starting coordinates rounded to three decimal places and the destination coordinates, without the labels. Check your API plan before enabling this.
+- If traffic is unavailable the board uses the configured baseline. An asterisk identifies the baseline row when only one route has traffic data. Parking, security and walking time are excluded unless you include them in your baseline.
+
+## Check the layout without hardware
+
+Use Python 3.9 or newer with Pillow and requests. Generate offline samples for clear weather, rain and a weather outage. Each command writes 800 × 480 one-bit images and larger framed simulations with fixed demonstration data. Run the tests without hardware or network access.
 
 ```sh
 python3 status.py --preview
+python3 status.py --preview previews/rmv --preview-city frankfurt
+python3 -m unittest -v
 ```
 
-By default this writes exact `800x480` panel images and larger framed screen simulations to `previews/` for Munich. Use `python3 status.py --preview path/to/output` to choose another directory.
+For a live weather snapshot, run `python3 status.py --snapshot previews/live.png`. This skips transit requests and hides the departure section. Adding `--include-transit` includes stop and destination details. Commutes require the separate `--include-commutes` flag. Use both for a private copy of the complete panel. Snapshot files are written with owner-only permissions. Keep them inside `previews/` so Git ignores them.
 
-Available preview cities:
+## Refresh and outages
 
-```sh
-python3 status.py --preview --preview-city munich
-python3 status.py --preview frankfurt-previews --preview-city frankfurt-am-main
-```
-
-## Long-Running Stability
-- The board keeps the last successful weather and MVG data in memory when a refresh fails.
-- MVG departures are fetched as structured EFA JSON rows, cached in memory, and retried with backoff during outages.
-- Logging is intentionally compact: startup, periodic heartbeat, bounded MVV success logs, warnings, and display recovery events without dumping API payloads.
-- The dashboard redraws on actual minute changes and coalesces clock and data changes into a single refresh when possible.
-- Quality mode disables the pale full-screen partial waveform, limits display updates to once every five minutes, clears before redrawing, uses the controller's specified +/-15 V source drive, and powers the panel down immediately afterward.
-- The Raspberry Pi onboard status LEDs are turned off at startup; the systemd installer also runs that LED shutdown once as root before the service drops to the dashboard user.
-- The systemd service restarts the process if it exits unexpectedly, without requiring a Raspberry Pi reboot.
+- Quality mode updates every five minutes by default, including network and display time in that interval. Each changed frame uses the full waveform, then the panel powers down. The extra white clear runs on startup, after a failed transfer and once per six full updates. Set `CLEAR_EVERY = 1` to restore a white clear before every update if your panel shows ghosting.
+- Optional partial mode checks at minute boundaries and sends only the changed, byte-aligned rectangle. It periodically clears and redraws the whole screen. This mode leaves the display powered and can produce lighter text.
+- The board requests current weather, the hourly forecast and precipitation together every five minutes. It fetches departures concurrently and converts minute offsets into approximate local times. Cached trips pass through the walking-time filter on every redraw.
+- Each RMV stop has its own cache and retry delay. Failed stops are marked offline. A weather outage keeps the last successful data with a warning. The service logs error types without request URLs.
+- The service turns off the Pi status LEDs at startup and restarts the board if the process exits unexpectedly.
 
 ## Run on Boot (systemd)
 1. Ensure `local_settings.py` is in place and working.
@@ -95,4 +95,5 @@ To inspect the generated pattern without hardware, run
 
 ## Data Sources
 - [Open-Meteo (DWD ICON)](https://open-meteo.com/en/docs/dwd-api?latitude=48&longitude=11) for weather data.
+- [RMV via InfraNode](https://infranode.dev/api/getLiveFrankfurtDepartures/) for Frankfurt departures from Rhein-Main-Verkehrsverbund GmbH.
 - [MVV EFA](https://www.mvv-muenchen.de/fahrplanauskunft/fuer-entwickler/homepage-services/index.html) for public transport departures.
