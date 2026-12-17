@@ -2,9 +2,50 @@
 
 import logging
 import math
+import sqlite3
+import time
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+
+
+REQUEST_LIMIT = 5400
+WINDOW_HOURS = 31 * 24
+
+
+def traffic_slot(timestamp):
+    """Use one slot per local half hour, or five minutes on weekday mornings."""
+    local = datetime.fromtimestamp(timestamp)
+    interval = 5 if local.weekday() < 5 and 5 <= local.hour < 10 else 30
+    # Subtract elapsed wall minutes from the epoch so repeated DST hours stay distinct.
+    return int(timestamp) - (local.minute % interval) * 60 - local.second
+
+
+def usage_path():
+    return Path.home() / ".local" / "state" / "statusboard" / "routing.sqlite3"
+
+
+class TrafficLimitReached(Exception):
+    pass
+
+
+def reserve_request():
+    """Commit before network I/O, including failed attempts and key checks."""
+    path = usage_path()
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with closing(sqlite3.connect(path, timeout=3)) as db, db:
+        # Serialize the two workers, service restarts and manual CLI processes.
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("CREATE TABLE IF NOT EXISTS usage (hour INTEGER PRIMARY KEY, attempts INTEGER NOT NULL)")
+        hour = int(time.time() // 3600)
+        # Keep the entire hour straddling the cutoff to avoid undercounting.
+        db.execute("DELETE FROM usage WHERE hour < ?", (hour - WINDOW_HOURS,))
+        used, = db.execute("SELECT COALESCE(SUM(attempts), 0) FROM usage").fetchone()
+        if used >= REQUEST_LIMIT:
+            raise TrafficLimitReached()
+        db.execute("INSERT INTO usage VALUES (?, 1) ON CONFLICT(hour) DO UPDATE SET attempts = attempts + 1",
+                   (hour,))
 
 
 @dataclass(frozen=True)
@@ -13,6 +54,7 @@ class Estimate:
     minutes: int
     traffic: bool = False
     weekday_hours: tuple = ()
+    checked_at: float = 0
 
     def outside_hours(self, now):
         if not self.weekday_hours:
@@ -63,6 +105,7 @@ def traffic_minutes(origin, destination, key):
     # Limit precision before constructing the URL. Labels never leave the device.
     start = f"{origin[0]:.3f},{origin[1]:.3f}"
     end = f"{destination[0]:.5f},{destination[1]:.5f}"
+    reserve_request()
     response = requests.get(
         f"https://api.tomtom.com/routing/1/calculateRoute/{start}:{end}/json",
         params={"key": key, "travelMode": "car", "departAt": "now",
@@ -82,12 +125,13 @@ class Commutes:
 
     def __init__(self):
         self.estimates = []
-        self.next_update = 0
+        self.last_slot = None
 
     def update(self, pool, now, routes, origin, key):
-        if now < self.next_update:
+        slot = traffic_slot(now)
+        if slot == self.last_slot:
             return self.estimates
-        self.next_update = now + 5 * 60
+        self.last_slot = slot
         if routes:
             key = device_key() or key
         jobs = {
@@ -99,7 +143,8 @@ class Commutes:
             hours = route.get("weekday_hours", ())
             if label in jobs:
                 try:
-                    estimates.append(Estimate(label, jobs[label].result(), traffic=True, weekday_hours=hours))
+                    estimates.append(Estimate(label, jobs[label].result(), traffic=True,
+                                              weekday_hours=hours, checked_at=now))
                     continue
                 except Exception as exc:
                     logging.warning("Commute update failed: %s", type(exc).__name__)

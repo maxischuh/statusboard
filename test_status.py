@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 from PIL import Image
 
 import status
+import commute
 import configure_traffic
 
 
@@ -203,6 +204,79 @@ class CommuteTests(unittest.TestCase):
         keys = patch("commute.device_key", return_value="")
         self.addCleanup(keys.stop)
         keys.start()
+
+        state = TemporaryDirectory()
+        self.addCleanup(state.cleanup)
+        usage = patch("commute.usage_path", return_value=Path(state.name) / "usage.db")
+        self.addCleanup(usage.stop)
+        usage.start()
+
+    @patch("commute.traffic_minutes", return_value=27)
+    def test_schedule_and_cached_arrival(self, query):
+        cache = status.Commutes()
+        routes = {label: {"minutes": 12, "destination": (51, 13)} for label in ("A", "B")}
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            def render(day, hour, minute):
+                stamp = datetime(2026, 12, day, hour, minute).timestamp()
+                return cache.update(pool, stamp, routes, (51, 12), "test")[0]
+
+            render(14, 4, 30)
+            render(14, 4, 55)
+            self.assertEqual(query.call_count, 2)
+            render(14, 5, 0)
+            render(14, 5, 5)
+            self.assertEqual(query.call_count, 6)
+            render(14, 9, 55)
+            estimate = render(14, 10, 0)
+            cached = render(14, 10, 25)
+            self.assertEqual(estimate.checked_at, cached.checked_at)
+            self.assertEqual(query.call_count, 10)
+            render(14, 10, 30)
+            render(19, 7, 0)
+            render(19, 7, 5)
+            self.assertEqual(query.call_count, 14)
+
+    def test_monthly_schedule_stays_below_limit(self):
+        for month in range(1, 13):
+            start = int(datetime(2026, month, 1).timestamp())
+            stop = int(datetime(2026 + month // 12, month % 12 + 1, 1).timestamp())
+            slots = {commute.traffic_slot(t) for t in range(start, stop, 300)}
+            self.assertLessEqual(len(slots) * 2, 5280)
+            self.assertLess(len(slots) * 2, commute.REQUEST_LIMIT)
+
+    @patch("commute.REQUEST_LIMIT", 3)
+    def test_concurrent_reservations_cannot_exceed_budget(self):
+        def attempt(_):
+            try:
+                commute.reserve_request()
+                return 1
+            except commute.TrafficLimitReached:
+                return 0
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            self.assertEqual(sum(pool.map(attempt, range(16))), 3)
+
+    @patch("commute.REQUEST_LIMIT", 1)
+    @patch("requests.get", side_effect=TimeoutError())
+    def test_failed_calls_count_across_restarts_until_expiry(self, get):
+        args = ((51, 13), (51, 14), "demo")
+        with patch("commute.time.time", return_value=60):
+            with self.assertRaises(TimeoutError):
+                commute.traffic_minutes(*args)
+        with patch("commute.time.time", return_value=31 * 86400):
+            with self.assertRaises(commute.TrafficLimitReached):
+                commute.traffic_minutes(*args)
+        get.assert_called_once()
+        with patch("commute.time.time", return_value=31 * 86400 + 3600):
+            commute.reserve_request()
+
+    @patch("requests.get")
+    def test_unavailable_counter_falls_back_without_request(self, get):
+        commute.usage_path().write_bytes(b"invalid database")
+        routes = {"Office": {"minutes": 23, "destination": (51, 13)}}
+        with ThreadPoolExecutor(max_workers=1) as pool, self.assertLogs(level="WARNING"):
+            item, = status.Commutes().update(pool, 0, routes, (51, 12), "test")
+        get.assert_not_called()
+        self.assertEqual((item.minutes, item.traffic), (23, False))
 
     def test_vehicle_hours_use_arrival_time(self):
         gate = status.Estimate("Office", 15, weekday_hours=(7, 19))

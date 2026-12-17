@@ -731,9 +731,12 @@ def draw_commutes(draw, estimates, now_ts):
     draw.line((361, top, 778, top), fill=0, width=3)
     label(draw, 361, top + 20, "Arbeitsweg", FONT_HEADING)
     live_count = sum(item.traffic for item in estimates)
-    source = "Live · TomTom" if live_count == len(estimates) else "ohne Live-Verkehr"
-    if 0 < live_count < len(estimates):
-        source = "TomTom · * ohne Live-Daten"
+    source = "ohne Live-Verkehr"
+    if live_count:
+        checked = max(item.checked_at for item in estimates if item.traffic)
+        source = "TomTom " + time.strftime("%H:%M", time.localtime(checked))
+        if live_count < len(estimates):
+            source += " · * offline"
     label(draw, 778, top + 20, source, FONT_SMALL, align="r")
     for i, item in enumerate(estimates):
         y = top + 57 + i * 38
@@ -1007,7 +1010,7 @@ class BoardData:
     def render(self, pool, now, *, include_transit=True, include_commutes=True):
         weather_job = pool.submit(self.update_weather, now)
         boards = get_departure_boards(self.transit_cache, pool) if include_transit else None
-        estimates = self.commutes.update(pool, now, COMMUTES, (LAT, LON), TOMTOM_API_KEY) if include_commutes else []
+        estimates = self.commutes.update(pool, time.time(), COMMUTES, (LAT, LON), TOMTOM_API_KEY) if include_commutes else []
         weather_job.result()
         stamp = time.time()
         rain_start = None

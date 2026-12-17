@@ -8,7 +8,7 @@ import sys
 import tempfile
 import warnings
 
-from commute import traffic_minutes, traffic_key_path
+from commute import TrafficLimitReached, traffic_minutes, traffic_key_path
 
 
 def save_key(path, key):
@@ -42,6 +42,8 @@ def main():
     for i, destination in enumerate(destinations, 1):
         try:
             traffic_minutes((status.LAT, status.LON), destination, key)
+        except TrafficLimitReached:
+            raise SystemExit("Local traffic request limit reached. Key unchanged.") from None
         except Exception as exc:
             code = getattr(getattr(exc, "response", None), "status_code", None)
             reason = f"HTTP {code}" if code else type(exc).__name__
