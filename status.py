@@ -1021,31 +1021,33 @@ def generate_previews(output_dir, scale=2, city_slug=DEFAULT_PREVIEW_CITY):
     return written
 
 
-# Center the four minute dots under the word grid, clear of the weather row.
-MINUTE_DOTS_X = (142, 160, 178, 196)
-MINUTE_DOTS_Y = 156
-PROGRESS_BOX = (136, MINUTE_DOTS_Y - 4, 200, MINUTE_DOTS_Y + 5)
+# Clockwise from the upper left of the word grid.
+MINUTE_DOTS = ((16, 48), (322, 48), (322, 151), (16, 151))
+
+
+def clear_minute_dots(frame):
+    for x, y in MINUTE_DOTS:
+        frame.paste(255, (x - 3, y - 3, x + 4, y + 4))
 
 
 def minute_frame(base, stamp):
     """Four dots count the minutes since the last five-minute phrase."""
     frame = base.copy()
-    frame.paste(255, PROGRESS_BOX)
     draw = ImageDraw.Draw(frame)
     step = int(stamp // 60) % 5
-    y = MINUTE_DOTS_Y
-    for i, x in enumerate(MINUTE_DOTS_X):
+    for i, (x, y) in enumerate(MINUTE_DOTS):
         draw.ellipse((x - 3, y - 3, x + 3, y + 3), fill=0 if i < step else 255, outline=0)
     return frame
 
 
 def update_minute(epd, previous, frame):
-    box = PROGRESS_BOX
-    bounds = ImageChops.difference(previous.crop(box), frame.crop(box)).getbbox()
-    if bounds:
-        left, top, right, bottom = bounds
-        epd.display_Partial(epd.getbuffer(frame), box[0] + left, box[1] + top,
-                            box[0] + right, box[1] + bottom)
+    # Even after a skipped minute, never span the clock with one large window.
+    buffer = None
+    for x, y in MINUTE_DOTS:
+        if previous.getpixel((x, y)) != frame.getpixel((x, y)):
+            if buffer is None:
+                buffer = epd.getbuffer(frame)
+            epd.display_Partial(buffer, x - 3, y - 3, x + 4, y + 4)
 
 
 def push_frame_once(epd, frame, *, full_refresh, clear=True, region=None, fast=False, keep_awake=False):
@@ -1098,7 +1100,7 @@ class Panel:
                 logging.warning("Minute refresh failed: %s", type(exc).__name__)
                 self.clock_failed = True
                 self.previous = None
-                frame.paste(255, PROGRESS_BOX)
+                clear_minute_dots(frame)
                 return self.refresh(epd, frame, started)
 
         # Wall-clock slots avoid drift and sub-second jitter in the weather cache.
@@ -1154,7 +1156,7 @@ class Panel:
                 full = clear = True
                 if keep_awake:
                     self.clock_failed = True
-                    frame.paste(255, PROGRESS_BOX)
+                    clear_minute_dots(frame)
                 if PARTIAL_REFRESH_ENABLED or keep_awake:
                     try:
                         epd.sleep()

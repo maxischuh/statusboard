@@ -207,32 +207,39 @@ class MinuteTests(unittest.TestCase):
             self.assertEqual(self.data.render.call_count, 1)
             self.assertEqual(self.epd.display_Partial.call_count, minute)
             x, y, right, bottom = self.epd.display_Partial.call_args.args[1:]
-            cx = status.MINUTE_DOTS_X[minute - 1]
-            cy = status.MINUTE_DOTS_Y
+            cx, cy = status.MINUTE_DOTS[minute - 1]
             self.assertTrue(cx - 3 <= x < right <= cx + 4)
             self.assertTrue(cy - 3 <= y < bottom <= cy + 4)
             self.assertEqual(self.panel.previous.getpixel((cx, cy)), 0)
             unchanged = self.panel.previous.copy()
-            unchanged.paste(first.crop(status.PROGRESS_BOX), status.PROGRESS_BOX)
-            self.assertEqual(unchanged.tobytes(), first.tobytes())
+            status.clear_minute_dots(unchanged)
+            self.assertEqual(unchanged.tobytes(), self.base.tobytes())
         self.tick(5)
         self.assertEqual(self.data.render.call_count, 2)
         self.assertEqual(self.epd.display.call_count, 2)
         self.assertEqual(self.epd.init_part.call_count, 2)
         self.epd.sleep.assert_not_called()
-        self.assertEqual(first.crop(status.PROGRESS_BOX).tobytes(),
-                         self.panel.previous.crop(status.PROGRESS_BOX).tobytes())
+        self.assertEqual(first.tobytes(), self.panel.previous.tobytes())
 
-    def test_minute_dots_centered_between_clock_and_weather(self):
+    def test_minute_dots_surround_clock_without_covering_text(self):
         stamp = datetime(2026, 1, 1, 11, 55).timestamp()
-        self.assertEqual(sum(status.MINUTE_DOTS_X) / 4, 169)
+        self.assertEqual(status.MINUTE_DOTS, ((16, 48), (322, 48), (322, 151), (16, 151)))
         for code in (0, 2, 61, 71, 95):
             weather = {"temp": -12, "code": code, "is_day": 1}
             status.draw_dashboard(self.base, weather, None, None, [], stamp)
-            self.assertEqual(self.base.crop(status.PROGRESS_BOX).getextrema(), (255, 255))
             frame = status.minute_frame(self.base, stamp + 240)
-            for x in status.MINUTE_DOTS_X:
-                self.assertEqual(frame.getpixel((x, 156)), 0)
+            for point in status.MINUTE_DOTS:
+                self.assertEqual(frame.getpixel(point), 0)
+            status.clear_minute_dots(frame)
+            self.assertEqual(frame.tobytes(), self.base.tobytes())
+
+    def test_skipped_minutes_still_use_separate_corner_windows(self):
+        self.tick(0)
+        self.tick(3)
+        calls = self.epd.display_Partial.call_args_list
+        self.assertEqual(len(calls), 3)
+        for call, (x, y) in zip(calls, status.MINUTE_DOTS):
+            self.assertEqual(call.args[1:], (x - 3, y - 3, x + 4, y + 4))
 
     def test_word_clock_rollover_and_phrase_bounds(self):
         def words(h, m):
@@ -264,7 +271,7 @@ class MinuteTests(unittest.TestCase):
         self.assertEqual(self.epd.Clear.call_count, 2)
         self.assertEqual(self.epd.display_Partial.call_count, 1)
         self.epd.sleep.assert_called_once()
-        self.assertEqual(self.panel.previous.crop(status.PROGRESS_BOX).getextrema(), (255, 255))
+        self.assertEqual(self.panel.previous.getextrema(), (255, 255))
 
     def test_minute_alignment(self):
         with patch.object(status.time, "time", return_value=118.75):
