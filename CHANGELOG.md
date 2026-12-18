@@ -3,6 +3,7 @@
 ## 2026-12-18 · A clearer e-paper display
 
 - The clock and temperature use rounded Allo numerals. Station names carry more weight than destinations, and departure and arrival times share a fixed column.
+- Line badges distinguish subway rectangles, S-Bahn capsules, slanted trams, outlined buses and clipped-corner trains. The board uses line names and numbers when the feed omits vehicle types, so special services can be misclassified.
 - Each stop gets more space. The date drops the year, and the forecast drops repeated hour suffixes and dotted guides.
 - The board hides zero precipitation totals and shows the feels-like temperature only when it differs after rounding. Rain and snow alerts, stale weather warnings and gate warnings remain visible.
 - **Offline** under Arbeitsweg means travel times use configured estimates. When only one route falls back, an asterisk marks it.

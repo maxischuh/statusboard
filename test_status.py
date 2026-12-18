@@ -86,6 +86,20 @@ class TransitTests(unittest.TestCase):
 
 
 class PanelTests(unittest.TestCase):
+    def test_badges_distinguish_modes_and_respect_feed_product(self):
+        modes = {"U2": "subway", "S3": "suburban", "16": "tram", "M12": "bus",
+                 "RE 50": "rail", "?": "other"}
+        self.assertEqual(status.transit_mode("16", "Bus"), "bus")
+        badges = set()
+        for line, mode in modes.items():
+            self.assertEqual(status.transit_mode(line), mode)
+            image = Image.new("L", (800, 50), 255)
+            with patch.object(status, "label"):
+                status.draw_line_badge(status.ImageDraw.Draw(image), {"line": line}, 24, 13)
+            badges.add(image.tobytes())
+        self.assertEqual(len(badges), len(modes))
+
+
     def test_time_columns_and_long_german_date(self):
         image = Image.new("1", (800, 480), 255)
         draw = status.ImageDraw.Draw(image)

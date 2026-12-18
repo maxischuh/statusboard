@@ -420,6 +420,7 @@ def fetch_mvv_station_departures(station_config, max_results):
         rows.append(
             {
                 "line": str(line),
+                "product": serving_line.get("product") or serving_line.get("type"),
                 "destination": str(destination),
                 "minutes": minutes,
                 "platform": departure.get("platform") or departure.get("platformName"),
@@ -752,6 +753,56 @@ def draw_commutes(draw, estimates, now_ts):
     return top
 
 
+def transit_mode(line, product=None):
+    # MVV may supply a product. RMV only provides the line identifier.
+    name = str(product or "").lower().replace("-", "")
+    if name in ("ubahn", "subway", "metro"):
+        return "subway"
+    if name in ("sbahn", "suburban"):
+        return "suburban"
+    if name in ("tram", "straßenbahn", "strassenbahn"):
+        return "tram"
+    if name.endswith("bus"):
+        return "bus"
+    if name in ("zug", "train", "bahn", "regionalzug"):
+        return "rail"
+    code = "".join(line.upper().split())
+    if code.startswith(("RE", "RB", "IC", "EC", "RJ", "HLB")):
+        return "rail"
+    if code.startswith("U") and code[1:].isdigit():
+        return "subway"
+    if code.startswith("S") and code[1:].isdigit():
+        return "suburban"
+    if code.startswith(("M", "X", "N")) and code[1:].isdigit():
+        return "bus"
+    if code.isdecimal():
+        number = int(code)
+        if 11 <= number <= 21 or number in (25, 26, 27, 28):
+            return "tram"
+        if number >= 30:
+            return "bus"
+    return "other"
+
+
+def draw_line_badge(draw, row, y, half):
+    mode = transit_mode(row["line"], row.get("product"))
+    left, right, top, bottom = 361, 415, y - half, y + half
+    solid = mode in ("subway", "suburban", "tram")
+    if mode == "tram":
+        draw.polygon([(left + 8, top), (right, top), (right - 8, bottom), (left, bottom)], fill=0)
+    elif mode == "rail":
+        draw.polygon([(left + 6, top), (right - 6, top), (right, top + 6),
+                      (right, bottom - 6), (right - 6, bottom), (left + 6, bottom),
+                      (left, bottom - 6), (left, top + 6)], outline=0, width=2)
+    else:
+        radius = half if mode in ("bus", "suburban") else 2
+        draw.rounded_rectangle((left, top, right, bottom), radius=radius,
+                               fill=0 if solid else 255, outline=0, width=2)
+    line = "".join(row["line"].split())
+    font = FONT_BADGE if len(line) <= 3 else FONT_SMALL
+    label(draw, 388, y - 1, line, font, align="m", ink=255 if solid else 0, width=46)
+
+
 def draw_departures(draw, boards, now_ts, commutes=()):
     bottom = draw_commutes(draw, commutes, now_ts) if commutes else 463
     if not boards:
@@ -778,9 +829,7 @@ def draw_departures(draw, boards, now_ts, commutes=()):
         limit = 1 + (section_height - first - half_badge - 3) // row_step
         for index, row in enumerate(available[:limit]):
             y = top + first + index * row_step
-            draw.rounded_rectangle((361, y - half_badge, 415, y + half_badge), radius=6, fill=0)
-            font = FONT_BADGE if len(row["line"]) <= 3 else FONT_SMALL
-            label(draw, 388, y - 1, row["line"], font, align="m", ink=255, width=50)
+            draw_line_badge(draw, row, y, half_badge)
             label(draw, 428, y, row["destination"], width=270)
             draw_time(draw, y, row["at"])
 
