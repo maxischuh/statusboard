@@ -188,6 +188,7 @@ class RefreshTests(unittest.TestCase):
     def setUp(self):
         self.epd = Mock()
         self.epd.init.return_value = self.epd.init_part.return_value = 0
+        self.epd.init_fast.return_value = 0
         self.frame = Image.new("1", (800, 480), 255)
         self.panel = status.Panel()
 
@@ -238,6 +239,45 @@ class RefreshTests(unittest.TestCase):
         self.assertEqual(status.refresh_delay(100, False), status.DISPLAY_RECOVERY_SLEEP)
         clock.return_value = 450
         self.assertGreater(status.refresh_delay(100, True), 0)
+
+    @patch.object(status, "ADAPTIVE_REFRESH", True)
+    @patch.object(status, "PARTIAL_REFRESH_ENABLED", False)
+    @patch.object(status, "CLEAR_EVERY", 12)
+    def test_adaptive_hour_and_large_changes(self):
+        for i in range(12):
+            self.frame.putpixel((20 + i, 80), 0)
+            self.frame.putpixel((778 - i, 450), 0)
+            self.panel.refresh(self.epd, self.frame, i * 300)
+            self.panel.refresh(self.epd, self.frame.copy(), i * 300 + 1)
+        self.assertEqual(self.epd.init_fast.call_count, 8)
+        self.assertEqual(self.epd.init.call_count, 4)
+        self.assertEqual(self.epd.Clear.call_count, 1)
+        self.assertEqual(self.epd.sleep.call_count, 12)
+        self.frame.putpixel((88, 88), 0)
+        self.panel.refresh(self.epd, self.frame, 3600)
+        self.assertEqual(self.epd.Clear.call_count, 2)
+        self.frame.paste(0, (0, 0, 800, 100))
+        self.panel.refresh(self.epd, self.frame, 3900)
+        self.assertEqual(self.epd.init.call_count, 6)
+        self.frame.putpixel((91, 188), 0)
+        self.panel.refresh(self.epd, self.frame, 4800)
+        self.assertEqual(self.epd.init.call_count, 7)
+
+    @patch.object(status, "ADAPTIVE_REFRESH", True)
+    @patch.object(status, "PARTIAL_REFRESH_ENABLED", False)
+    @patch.object(status, "CLEAR_EVERY", 12)
+    @patch.object(status.time, "sleep")
+    def test_fast_failure_disables_fast_and_cleans_panel(self, sleep):
+        self.epd.init_fast.return_value = -1
+        self.panel.refresh(self.epd, self.frame, 0)
+        self.frame.putpixel((12, 12), 0)
+        with self.assertLogs(level="WARNING"):
+            self.assertTrue(self.panel.refresh(self.epd, self.frame, 300))
+        self.frame.putpixel((13, 12), 0)
+        self.assertTrue(self.panel.refresh(self.epd, self.frame, 600))
+        self.epd.init_fast.assert_called_once()
+        self.assertEqual(self.epd.init.call_count, 3)
+        self.assertEqual(self.epd.Clear.call_count, 2)
 
     def test_driver_scanline_offsets_and_timeout(self):
         path = status.LIB_DIR / "waveshare_epd" / "epd7in5_V2.py"

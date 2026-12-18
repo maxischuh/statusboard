@@ -114,6 +114,7 @@ CONTENT_FULL_REFRESH = int(_optional_setting("CONTENT_FULL_REFRESH", 5 * 60))
 MAX_PARTIAL_REFRESHES = int(_optional_setting("MAX_PARTIAL_REFRESHES", 5))
 DISPLAY_HIGH_CONTRAST = bool(_optional_setting("DISPLAY_HIGH_CONTRAST", True))
 PARTIAL_REFRESH_ENABLED = bool(_optional_setting("PARTIAL_REFRESH_ENABLED", False))
+ADAPTIVE_REFRESH = bool(_optional_setting("ADAPTIVE_REFRESH", False))
 CLEAR_EVERY = max(1, int(_optional_setting("CLEAR_EVERY", 6)))
 DISPLAY_MIN_REFRESH = max(3 * 60, int(_optional_setting("DISPLAY_MIN_REFRESH", 5 * 60)))
 
@@ -974,13 +975,14 @@ def generate_previews(output_dir, scale=2, city_slug=DEFAULT_PREVIEW_CITY):
     return written
 
 
-def push_frame_once(epd, frame, *, full_refresh, clear=True, region=None):
+def push_frame_once(epd, frame, *, full_refresh, clear=True, region=None, fast=False):
     buffer = epd.getbuffer(frame)
     if PARTIAL_REFRESH_ENABLED and not full_refresh:
         epd.display_Partial(buffer, *(region or (0, 0, W, H)))
         return
 
-    if epd.init() not in (0, None):
+    initialize = epd.init_fast if fast else epd.init
+    if initialize() not in (0, None):
         raise RuntimeError("Display initialization failed")
     try:
         if clear:
@@ -999,12 +1001,15 @@ class Panel:
     last_full: float = 0
     partials: int = 0
     since_clear: int = 0
+    fast_streak: int = 0
+    fast_failed: bool = False
 
     def refresh(self, epd, frame, now):
         """Keep scheduling and ghosting counters tied to successful writes only."""
-        region = None
+        region = difference = None
         if self.previous is not None:
-            region = ImageChops.difference(self.previous, frame).getbbox()
+            difference = ImageChops.difference(self.previous, frame)
+            region = difference.getbbox()
             if region is None:
                 return True
 
@@ -1018,12 +1023,23 @@ class Panel:
             or (not clock_only and now - self.last_full >= CONTENT_FULL_REFRESH)
         )
         clear = self.previous is None or PARTIAL_REFRESH_ENABLED or self.since_clear >= CLEAR_EVERY
+        # Distant changes (clock and arrivals) can span almost the whole
+        # bounding box. Count actual changed pixels on the one-bit frame.
+        fast = (
+            ADAPTIVE_REFRESH and not PARTIAL_REFRESH_ENABLED and not clear
+            and not self.fast_failed and self.fast_streak < 2
+            and now - self.last_full < 15 * 60
+            and difference is not None and W * H - difference.histogram()[0] <= W * H * 0.06
+        )
         for attempt in range(DISPLAY_MAX_RETRIES + 1):
             try:
-                push_frame_once(epd, frame, full_refresh=full, clear=clear, region=region)
+                push_frame_once(epd, frame, full_refresh=full, clear=clear, region=region, fast=fast)
             except Exception as exc:
                 logging.warning("Display update failed (%s): %s", attempt + 1, type(exc).__name__)
                 # A partially written panel cannot be used as the basis for a diff.
+                if fast:
+                    self.fast_failed = True
+                    fast = False
                 self.previous = None
                 full = clear = True
                 if PARTIAL_REFRESH_ENABLED:
@@ -1037,11 +1053,15 @@ class Panel:
 
             self.previous = frame.copy()
             if full:
-                self.last_full = now
+                self.fast_streak = self.fast_streak + 1 if fast else 0
+                if not fast:
+                    self.last_full = now
                 self.partials = 0
                 self.since_clear = 1 if clear else self.since_clear + 1
             else:
                 self.partials += 1
+            if ADAPTIVE_REFRESH and full:
+                logging.info("Display refresh completed: %s", "fast" if fast else "clear" if clear else "quality")
             return True
         return False
 

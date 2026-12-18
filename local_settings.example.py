@@ -38,6 +38,10 @@ LOG_LEVEL = "INFO"
 PARTIAL_REFRESH_ENABLED = False
 DISPLAY_MIN_REFRESH = 5 * 60
 
+# Opt in on V2 boards supporting init_fast. Keep partial mode off.
+# With five-minute updates, CLEAR_EVERY = 12 adds a white clear hourly.
+ADAPTIVE_REFRESH = False
+
 # Extra white clear on startup, after recovery, and every sixth full update.
 # Set to 1 if your panel needs a white clear before every frame.
 CLEAR_EVERY = 6
