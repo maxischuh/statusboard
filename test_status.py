@@ -229,12 +229,14 @@ class MinuteTests(unittest.TestCase):
         self.assertEqual(words(23, 59), ("FÜNF VOR", "ZWÖLF"))
         self.assertEqual(words(1, 0), ("ES IST", "EIN UHR"))
         self.assertEqual(words(0, 30), ("HALB", "EINS"))
-        draw = status.ImageDraw.Draw(self.base)
         for h in range(12):
             for m in range(0, 60, 5):
+                grid = status.word_grid(datetime(2026, 1, 1, h, m).timestamp())
+                self.assertEqual([sum(len(w) for w, _ in row) for row in grid], [12, 12, 12])
+                lit = " ".join(w for row in grid for w, active in row if active)
                 prefix, hour = words(h, m)
-                self.assertLessEqual(status.text_width(draw, prefix, status.FONT_PREFIX), 308)
-                self.assertLessEqual(status.text_width(draw, hour, status.FONT_HOUR), 308)
+                expected = " ".join((prefix, hour)) if m == 0 else f"ES IST {prefix} {hour}"
+                self.assertEqual(lit, expected)
 
     def test_partial_failure_recovers_without_extra_data_fetch(self):
         self.tick(0)

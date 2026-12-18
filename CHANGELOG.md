@@ -2,7 +2,7 @@
 
 ## 2026-12-18 · A clearer e-paper display
 
-- Added an optional German word clock with four minute dots. Only the dots refresh between dashboard updates.
+- Added an optional German word clock with a dynamic 12 × 3 letter grid and four minute dots. Only the dots refresh between dashboard updates.
 - Added optional adaptive refresh for compatible V2 panels. Small changes use a faster full-screen update between regular contrast refreshes. The panel sleeps after each write.
 - The two-hour outlook counts down to the first wet 15-minute interval. It uses snowfall for that interval to distinguish snow from rain and shows **2 Std. trocken** when the full window is dry. The countdown is an estimate.
 - The clock and temperature use rounded Allo numerals. Station names carry more weight than destinations, and departure and arrival times share a fixed column.
