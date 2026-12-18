@@ -251,8 +251,8 @@ def fetch_current_weather():
         "longitude": round(LON, 2),
         "timezone": TZ,
         "timeformat": "unixtime",
-        "minutely_15": ["precipitation"],
-        "forecast_minutely_15": RAIN_WINDOW_STEPS + 2,
+        "minutely_15": ["precipitation", "snowfall"],
+        "forecast_minutely_15": RAIN_WINDOW_STEPS + 2 + math.ceil(WX_REFRESH / 900),
         "current": [
             "temperature_2m",
             "apparent_temperature",
@@ -293,11 +293,13 @@ def rain_start_for(data, now, threshold=RAIN_THRESHOLD_MM):
     prec = data.get("precipitation") or []
 
     end = now + RAIN_WINDOW_STEPS * 900
+    covered = now
     for stamp, amount in zip(times, prec):
         if stamp <= now:
             continue
-        if amount is None or not math.isfinite(amount):
+        if stamp - 900 > covered or amount is None or not math.isfinite(amount):
             break
+        covered = stamp
         if amount >= threshold and stamp - 900 < end:
             return stamp - 900
         if stamp >= end:
@@ -685,6 +687,19 @@ def draw_forecast(draw, forecast, now_ts):
     draw.line((30, 437, 308, 437), fill=0)
 
 
+def precipitation_summary(data, start, now):
+    if start is None:
+        return "2 Std. trocken"
+    # Amounts describe the quarter hour ending at each timestamp.
+    kind = "Niederschlag"
+    for stamp, snow in zip(data.get("time") or [], data.get("snowfall") or []):
+        if stamp == start + 900 and isinstance(snow, (int, float)) and math.isfinite(snow):
+            kind = "Schnee" if snow > 0 else "Regen"
+            break
+    minutes = math.ceil((start - now) / 60)
+    return f"{kind} in {minutes} Min." if minutes > 0 else f"{kind} jetzt"
+
+
 def draw_weather(draw, weather, rain_start, err, now_ts):
     draw_time(draw, 105, now_ts, large=True)
     if not weather:
@@ -703,12 +718,8 @@ def draw_weather(draw, weather, rain_start, err, now_ts):
     label(draw, 169, 294, "  ·  ".join(metrics), FONT_CAPTION, align="m", width=300)
     if err:
         summary = "Wetterupdate fehlt"
-    elif rain_start is None:
-        summary = ""
     else:
-        kind = "Schnee" if code in (71, 73, 75, 77, 85, 86) else "Regen"
-        start = time.strftime("%H:%M", time.localtime(rain_start))
-        summary = f"{kind} jetzt" if rain_start <= now_ts else f"{kind} ab {start}"
+        summary = precipitation_summary(weather.get("minutely_15") or {}, rain_start, now_ts)
     forecast = weather.get("forecast") or {}
     # Precipitation is accumulated over the preceding hour. Skip the first,
     # already elapsed interval when summing the next twelve.
@@ -717,12 +728,13 @@ def draw_weather(draw, weather, rain_start, err, now_ts):
         isinstance(v, (int, float)) and math.isfinite(v) for v in rain
     )
     total = sum(rain) if complete else 0
-    if total > 0:
+    if total > 0 and text_width(draw, summary, FONT_SMALL) <= 165:
         draw_drop(draw, 30, 331)
         amount = f"{total:.1f}".replace(".", ",")
-        label(draw, 44, 332, amount + " mm / 12 h", FONT_SMALL, width=131)
-    if summary:
-        label(draw, 316, 332, summary, FONT_SMALL, align="r", width=138)
+        label(draw, 44, 332, amount + " mm / 12 h", FONT_SMALL, width=102)
+        label(draw, 316, 332, summary, FONT_SMALL, align="r")
+    else:
+        label(draw, 169, 332, summary, FONT_CAPTION, align="m")
     draw_forecast(draw, forecast, now_ts)
 
 
@@ -897,7 +909,7 @@ PREVIEW_WEATHER = {
         },
     }, None),
     "rain-soon": ({
-        "temp": 13.1, "feels": 11.9, "code": 61, "wind": 23.7,
+        "temp": 13.1, "feels": 11.9, "code": 3, "wind": 23.7,
         "forecast": {
             "temperature": [13.1, 12.8, 12.5, 12.3, 12.0, 12.2, 12.7, 13.3, 13.8, 14.0, 13.7, 13.2, 12.6],
             "precipitation": [0.4, 1.0, 1.8, 2.1, 1.4, 0.9, 0.3, 0.1, 0.0, 0.0, 0.0, 0.1, 0.0],
@@ -944,6 +956,8 @@ def generate_previews(output_dir, scale=2, city_slug=DEFAULT_PREVIEW_CITY):
     for name, (weather, minutes) in PREVIEW_WEATHER.items():
         rain_start = None if minutes is None else now_ts + 60 * minutes
         frame = Image.new("1", (W, H), 255)
+        if rain_start is not None:
+            weather = dict(weather, minutely_15={"time": [rain_start + 900], "snowfall": [0]})
         draw_dashboard(frame, weather, rain_start, not weather, boards, now_ts)
         panel_path = output_dir / f"{name}-panel.png"
         screen_path = output_dir / f"{name}-screen.png"

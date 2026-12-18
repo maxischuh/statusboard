@@ -126,11 +126,25 @@ class PanelTests(unittest.TestCase):
         self.assertFalse(any("Gefühlt" in t or "mm" in t for t in labels()))
         weather["feels"] = 17
         rain[1] = 1.5
+        weather["minutely_15"] = {"time": [1900], "snowfall": [0]}
         wet = labels(1000)
         self.assertIn("Gefühlt 17°", wet)
         self.assertIn("1,5 mm / 12 h", wet)
         self.assertIn("Regen jetzt", wet)
         self.assertIn("Wetterupdate fehlt", labels(error=True))
+
+    def test_countdown_uses_snow_in_first_wet_interval(self):
+        data = {"time": [900, 1800, 2700], "precipitation": [0, 0, 0.3], "snowfall": [0, 0, 0.1]}
+        start = status.rain_start_for(data, 300)
+        summary = status.precipitation_summary
+        self.assertEqual(summary(data, start, 300), "Schnee in 25 Min.")
+        self.assertEqual(summary(data, start, 1800), "Schnee jetzt")
+        data["snowfall"] = [0.2, 0, 0]
+        self.assertEqual(summary(data, start, 360), "Regen in 24 Min.")
+        self.assertEqual(summary(data, None, 300), "2 Std. trocken")
+        self.assertEqual(summary({}, start, 300), "Niederschlag in 25 Min.")
+        with self.assertRaises(ValueError):
+            status.rain_start_for({"time": [900, 8100], "precipitation": [0, 0]}, 300)
 
     def test_precipitation_intervals(self):
         amounts = [1] + [0] * 9
@@ -438,6 +452,7 @@ class PrivacyTests(unittest.TestCase):
         get.assert_called_once()
         params = get.call_args.kwargs["params"]
         self.assertTrue({"current", "hourly", "minutely_15"}.issubset(params))
+        self.assertIn("snowfall", params["minutely_15"])
         self.assertNotIn("station", params)
 
 
