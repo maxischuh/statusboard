@@ -608,39 +608,32 @@ def time_words(stamp):
     return prefix, hour
 
 
-FONT_ACTIVE = _load_font(23, 760, 88, 22)
-FONT_IDLE = _load_font(16, 360, 65, 16)
+FONT_WORD_CLOCK = _load_font(30, 750, 85, 24)
 
 
 def word_grid(stamp):
+    """Align the three parts of the phrase left, center and right."""
     prefix, hour = time_words(stamp)
-    parts = prefix.split()
-    number = parts[0] if parts[0] not in ("ES", "HALB") else ""
-    relation = parts[1:] if number else parts
-    name = hour.split()[0]
-    # Fit the current hour, an unlit companion and UHR into twelve cells.
-    companion = {3: "SIEBEN", 4: "ZWÖLF", 5: "ACHT", 6: "ELF"}[len(name)]
-    return (
-        (("ES", True), ("IST", True), (number or "VIERTEL", bool(number)),
-         ("ELF" if len(number) == 4 else "", False)),
-        (("NACH", "NACH" in relation), ("T", False), ("VOR", "VOR" in relation),
-         ("HALB", "HALB" in relation)),
-        ((companion, False), (name, True), ("UHR", hour.endswith("UHR"))),
-    )
+    if prefix == "ES IST":
+        middle, last = hour.split()
+        first = prefix
+    elif prefix == "HALB":
+        first, middle, last = "ES IST", prefix, hour
+    else:
+        first, middle = prefix.rsplit(" ", 1)
+        last = hour
+    return first.ljust(11), middle.center(11), last.rjust(11)
 
 
 def draw_word_clock(draw, stamp):
-    for row, words in enumerate(word_grid(stamp)):
-        col = 0
-        y = 68 + row * 35
-        for word, active in words:
-            if active:
-                draw.rounded_rectangle((20 + col * 25, y - 15, 17 + (col + len(word)) * 25, y + 15),
-                                       radius=5, fill=0)
-            for letter in word:
-                label(draw, 31 + col * 25, y - 1, letter, FONT_ACTIVE if active else FONT_IDLE,
-                      align="m", ink=255 if active else 0)
-                col += 1
+    for row, letters in enumerate(word_grid(stamp)):
+        y = 68 + row * 34
+        for col, letter in enumerate(letters):
+            x = 34 + col * 27
+            if letter == " ":
+                draw.ellipse((x - 1, y - 1, x + 1, y + 1), fill=0)
+            else:
+                label(draw, x, y, letter, FONT_WORD_CLOCK, align="m")
 
 
 def draw_time(draw, y, timestamp, *, large=False):
