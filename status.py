@@ -627,7 +627,7 @@ def word_grid(stamp):
 
 def draw_word_clock(draw, stamp):
     for row, letters in enumerate(word_grid(stamp)):
-        y = 68 + row * 34
+        y = 66 + row * 32
         for col, letter in enumerate(letters):
             x = 34 + col * 27
             if letter == " ":
@@ -1021,7 +1021,10 @@ def generate_previews(output_dir, scale=2, city_slug=DEFAULT_PREVIEW_CITY):
     return written
 
 
-PROGRESS_BOX = (368, 468, 432, 479)
+# Center the four minute dots under the word grid, clear of the weather row.
+MINUTE_DOTS_X = (142, 160, 178, 196)
+MINUTE_DOTS_Y = 156
+PROGRESS_BOX = (136, MINUTE_DOTS_Y - 4, 200, MINUTE_DOTS_Y + 5)
 
 
 def minute_frame(base, stamp):
@@ -1030,8 +1033,9 @@ def minute_frame(base, stamp):
     frame.paste(255, PROGRESS_BOX)
     draw = ImageDraw.Draw(frame)
     step = int(stamp // 60) % 5
-    for i, x in enumerate((374, 391, 408, 425)):
-        draw.ellipse((x - 3, 470, x + 3, 476), fill=0 if i < step else 255, outline=0)
+    y = MINUTE_DOTS_Y
+    for i, x in enumerate(MINUTE_DOTS_X):
+        draw.ellipse((x - 3, y - 3, x + 3, y + 3), fill=0 if i < step else 255, outline=0)
     return frame
 
 

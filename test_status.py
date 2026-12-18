@@ -207,12 +207,14 @@ class MinuteTests(unittest.TestCase):
             self.assertEqual(self.data.render.call_count, 1)
             self.assertEqual(self.epd.display_Partial.call_count, minute)
             x, y, right, bottom = self.epd.display_Partial.call_args.args[1:]
-            self.assertTrue(368 <= x < right <= 432)
-            self.assertTrue(468 <= y < bottom <= 479)
-            self.assertLessEqual(right - x, 7)
-            self.assertEqual(self.panel.previous.getpixel((374 + (minute - 1) * 17, 473)), 0)
-            self.assertEqual(self.panel.previous.crop((0, 0, 800, 468)).tobytes(),
-                             first.crop((0, 0, 800, 468)).tobytes())
+            cx = status.MINUTE_DOTS_X[minute - 1]
+            cy = status.MINUTE_DOTS_Y
+            self.assertTrue(cx - 3 <= x < right <= cx + 4)
+            self.assertTrue(cy - 3 <= y < bottom <= cy + 4)
+            self.assertEqual(self.panel.previous.getpixel((cx, cy)), 0)
+            unchanged = self.panel.previous.copy()
+            unchanged.paste(first.crop(status.PROGRESS_BOX), status.PROGRESS_BOX)
+            self.assertEqual(unchanged.tobytes(), first.tobytes())
         self.tick(5)
         self.assertEqual(self.data.render.call_count, 2)
         self.assertEqual(self.epd.display.call_count, 2)
@@ -220,6 +222,17 @@ class MinuteTests(unittest.TestCase):
         self.epd.sleep.assert_not_called()
         self.assertEqual(first.crop(status.PROGRESS_BOX).tobytes(),
                          self.panel.previous.crop(status.PROGRESS_BOX).tobytes())
+
+    def test_minute_dots_centered_between_clock_and_weather(self):
+        stamp = datetime(2026, 1, 1, 11, 55).timestamp()
+        self.assertEqual(sum(status.MINUTE_DOTS_X) / 4, 169)
+        for code in (0, 2, 61, 71, 95):
+            weather = {"temp": -12, "code": code, "is_day": 1}
+            status.draw_dashboard(self.base, weather, None, None, [], stamp)
+            self.assertEqual(self.base.crop(status.PROGRESS_BOX).getextrema(), (255, 255))
+            frame = status.minute_frame(self.base, stamp + 240)
+            for x in status.MINUTE_DOTS_X:
+                self.assertEqual(frame.getpixel((x, 156)), 0)
 
     def test_word_clock_rollover_and_phrase_bounds(self):
         def words(h, m):
