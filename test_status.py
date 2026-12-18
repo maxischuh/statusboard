@@ -184,6 +184,76 @@ class PanelTests(unittest.TestCase):
                          ["getbuffer", "init", "Clear", "display", "sleep"])
 
 
+@patch.object(status, "MINUTE_CLOCK", True)
+@patch.object(status, "PARTIAL_REFRESH_ENABLED", False)
+class MinuteTests(unittest.TestCase):
+    def setUp(self):
+        self.panel = status.Panel()
+        self.epd = Mock()
+        self.epd.init.return_value = self.epd.init_part.return_value = self.epd.init_fast.return_value = 0
+        self.data = Mock()
+        self.base = Image.new("1", (800, 480), 255)
+        self.data.render.side_effect = lambda *_: self.base.copy()
+
+    def tick(self, minute):
+        with patch.object(status.time, "time", return_value=minute * 60):
+            self.assertTrue(self.panel.update(self.epd, self.data, None, minute * 60))
+
+    def test_only_dots_change_between_data_updates(self):
+        self.tick(0)
+        first = self.panel.previous.copy()
+        for minute in range(1, 5):
+            self.tick(minute)
+            self.assertEqual(self.data.render.call_count, 1)
+            self.assertEqual(self.epd.display_Partial.call_count, minute)
+            x, y, right, bottom = self.epd.display_Partial.call_args.args[1:]
+            self.assertTrue(368 <= x < right <= 432)
+            self.assertTrue(468 <= y < bottom <= 479)
+            self.assertLessEqual(right - x, 7)
+            self.assertEqual(self.panel.previous.getpixel((374 + (minute - 1) * 17, 473)), 0)
+            self.assertEqual(self.panel.previous.crop((0, 0, 800, 468)).tobytes(),
+                             first.crop((0, 0, 800, 468)).tobytes())
+        self.tick(5)
+        self.assertEqual(self.data.render.call_count, 2)
+        self.assertEqual(self.epd.display.call_count, 2)
+        self.assertEqual(self.epd.init_part.call_count, 2)
+        self.epd.sleep.assert_not_called()
+        self.assertEqual(first.crop(status.PROGRESS_BOX).tobytes(),
+                         self.panel.previous.crop(status.PROGRESS_BOX).tobytes())
+
+    def test_word_clock_rollover_and_phrase_bounds(self):
+        def words(h, m):
+            return status.time_words(datetime(2026, 1, 1, h, m).timestamp())
+
+        self.assertEqual(words(7, 43), ("ZWANZIG VOR", "ACHT"))
+        self.assertEqual(words(23, 59), ("FÜNF VOR", "ZWÖLF"))
+        self.assertEqual(words(1, 0), ("ES IST", "EIN UHR"))
+        self.assertEqual(words(0, 30), ("HALB", "EINS"))
+        draw = status.ImageDraw.Draw(self.base)
+        for h in range(12):
+            for m in range(0, 60, 5):
+                prefix, hour = words(h, m)
+                self.assertLessEqual(status.text_width(draw, prefix, status.FONT_PREFIX), 308)
+                self.assertLessEqual(status.text_width(draw, hour, status.FONT_HOUR), 308)
+
+    def test_partial_failure_recovers_without_extra_data_fetch(self):
+        self.tick(0)
+        self.epd.display_Partial.side_effect = TimeoutError()
+        with self.assertLogs(level="WARNING"):
+            self.tick(1)
+        self.tick(2)
+        self.assertEqual(self.data.render.call_count, 1)
+        self.assertEqual(self.epd.Clear.call_count, 2)
+        self.assertEqual(self.epd.display_Partial.call_count, 1)
+        self.epd.sleep.assert_called_once()
+        self.assertEqual(self.panel.previous.crop(status.PROGRESS_BOX).getextrema(), (255, 255))
+
+    def test_minute_alignment(self):
+        with patch.object(status.time, "time", return_value=118.75):
+            self.assertEqual(status.refresh_delay(0, True), 1.25)
+
+
+@patch.object(status, "MINUTE_CLOCK", False)
 class RefreshTests(unittest.TestCase):
     def setUp(self):
         self.epd = Mock()

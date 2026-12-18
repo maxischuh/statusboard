@@ -114,6 +114,7 @@ CONTENT_FULL_REFRESH = int(_optional_setting("CONTENT_FULL_REFRESH", 5 * 60))
 MAX_PARTIAL_REFRESHES = int(_optional_setting("MAX_PARTIAL_REFRESHES", 5))
 DISPLAY_HIGH_CONTRAST = bool(_optional_setting("DISPLAY_HIGH_CONTRAST", True))
 PARTIAL_REFRESH_ENABLED = bool(_optional_setting("PARTIAL_REFRESH_ENABLED", False))
+MINUTE_CLOCK = bool(_optional_setting("MINUTE_CLOCK", False)) and not PARTIAL_REFRESH_ENABLED
 ADAPTIVE_REFRESH = bool(_optional_setting("ADAPTIVE_REFRESH", False))
 CLEAR_EVERY = max(1, int(_optional_setting("CLEAR_EVERY", 6)))
 DISPLAY_MIN_REFRESH = max(3 * 60, int(_optional_setting("DISPLAY_MIN_REFRESH", 5 * 60)))
@@ -593,6 +594,30 @@ def label(draw, x, y, text, font=FONT_BODY, *, align="l", width=None, ink=0):
     draw.text((x, y), text, anchor=align + "m", font=font, fill=ink)
 
 
+FONT_PREFIX = _load_font(34, 570, 84, 23)
+FONT_HOUR = _load_font(52, 740, 98, 30)
+
+
+def time_words(stamp):
+    now = time.localtime(stamp)
+    slot = now.tm_min // 5
+    hours = ("ZWÖLF", "EINS", "ZWEI", "DREI", "VIER", "FÜNF", "SECHS",
+             "SIEBEN", "ACHT", "NEUN", "ZEHN", "ELF")
+    prefix = ("ES IST", "FÜNF NACH", "ZEHN NACH", "VIERTEL NACH", "ZWANZIG NACH",
+              "FÜNF VOR HALB", "HALB", "FÜNF NACH HALB", "ZWANZIG VOR",
+              "VIERTEL VOR", "ZEHN VOR", "FÜNF VOR")[slot]
+    hour = hours[(now.tm_hour + (slot >= 5)) % 12]
+    if slot == 0:
+        hour = "EIN UHR" if hour == "EINS" else hour + " UHR"
+    return prefix, hour
+
+
+def draw_word_clock(draw, stamp):
+    prefix, hour = time_words(stamp)
+    label(draw, 169, 77, prefix, FONT_PREFIX, align="m")
+    label(draw, 169, 124, hour, FONT_HOUR, align="m")
+
+
 def draw_time(draw, y, timestamp, *, large=False):
     # Fixed digit centers keep colons aligned even when several times contain 1.
     clock = time.strftime("%H:%M", time.localtime(timestamp))
@@ -702,7 +727,10 @@ def precipitation_summary(data, start, now):
 
 
 def draw_weather(draw, weather, rain_start, err, now_ts):
-    draw_time(draw, 105, now_ts, large=True)
+    if MINUTE_CLOCK:
+        draw_word_clock(draw, now_ts)
+    else:
+        draw_time(draw, 105, now_ts, large=True)
     if not weather:
         label(draw, 169, 255, "Wetter nicht verfügbar", align="m")
         return
@@ -975,7 +1003,30 @@ def generate_previews(output_dir, scale=2, city_slug=DEFAULT_PREVIEW_CITY):
     return written
 
 
-def push_frame_once(epd, frame, *, full_refresh, clear=True, region=None, fast=False):
+PROGRESS_BOX = (368, 468, 432, 479)
+
+
+def minute_frame(base, stamp):
+    """Four dots count the minutes since the last five-minute phrase."""
+    frame = base.copy()
+    frame.paste(255, PROGRESS_BOX)
+    draw = ImageDraw.Draw(frame)
+    step = int(stamp // 60) % 5
+    for i, x in enumerate((374, 391, 408, 425)):
+        draw.ellipse((x - 3, 470, x + 3, 476), fill=0 if i < step else 255, outline=0)
+    return frame
+
+
+def update_minute(epd, previous, frame):
+    box = PROGRESS_BOX
+    bounds = ImageChops.difference(previous.crop(box), frame.crop(box)).getbbox()
+    if bounds:
+        left, top, right, bottom = bounds
+        epd.display_Partial(epd.getbuffer(frame), box[0] + left, box[1] + top,
+                            box[0] + right, box[1] + bottom)
+
+
+def push_frame_once(epd, frame, *, full_refresh, clear=True, region=None, fast=False, keep_awake=False):
     buffer = epd.getbuffer(frame)
     if PARTIAL_REFRESH_ENABLED and not full_refresh:
         epd.display_Partial(buffer, *(region or (0, 0, W, H)))
@@ -988,10 +1039,10 @@ def push_frame_once(epd, frame, *, full_refresh, clear=True, region=None, fast=F
         if clear:
             epd.Clear()
         epd.display(buffer)
-        if PARTIAL_REFRESH_ENABLED and epd.init_part() not in (0, None):
+        if (PARTIAL_REFRESH_ENABLED or keep_awake) and epd.init_part() not in (0, None):
             raise RuntimeError("Partial initialization failed")
     finally:
-        if not PARTIAL_REFRESH_ENABLED:
+        if not (PARTIAL_REFRESH_ENABLED or keep_awake):
             epd.sleep()
 
 
@@ -1003,6 +1054,41 @@ class Panel:
     since_clear: int = 0
     fast_streak: int = 0
     fast_failed: bool = False
+    clock_failed: bool = False
+    cycle: int = -1
+
+    def update(self, epd, data, pool, started):
+        if not MINUTE_CLOCK:
+            return self.refresh(epd, data.render(pool, started), started)
+
+        stamp = time.time()
+        cycle = int(stamp // 300)
+        if self.previous is not None and cycle == self.cycle:
+            if self.clock_failed:
+                return True
+            frame = minute_frame(self.previous, stamp)
+            try:
+                update_minute(epd, self.previous, frame)
+                self.previous = frame
+                logging.info("Minute refresh completed")
+                return True
+            except Exception as exc:
+                logging.warning("Minute refresh failed: %s", type(exc).__name__)
+                self.clock_failed = True
+                self.previous = None
+                frame.paste(255, PROGRESS_BOX)
+                return self.refresh(epd, frame, started)
+
+        # Wall-clock slots avoid drift and sub-second jitter in the weather cache.
+        if self.cycle != cycle:
+            data.next_weather = 0
+        frame = data.render(pool, started)
+        if not self.clock_failed:
+            frame = minute_frame(frame, time.time())
+        if not self.refresh(epd, frame, started):
+            return False
+        self.cycle = cycle
+        return True
 
     def refresh(self, epd, frame, now):
         """Keep scheduling and ghosting counters tied to successful writes only."""
@@ -1032,8 +1118,10 @@ class Panel:
             and difference is not None and W * H - difference.histogram()[0] <= W * H * 0.06
         )
         for attempt in range(DISPLAY_MAX_RETRIES + 1):
+            keep_awake = MINUTE_CLOCK and not self.clock_failed
             try:
-                push_frame_once(epd, frame, full_refresh=full, clear=clear, region=region, fast=fast)
+                push_frame_once(epd, frame, full_refresh=full, clear=clear, region=region,
+                                fast=fast, keep_awake=keep_awake)
             except Exception as exc:
                 logging.warning("Display update failed (%s): %s", attempt + 1, type(exc).__name__)
                 # A partially written panel cannot be used as the basis for a diff.
@@ -1042,7 +1130,10 @@ class Panel:
                     fast = False
                 self.previous = None
                 full = clear = True
-                if PARTIAL_REFRESH_ENABLED:
+                if keep_awake:
+                    self.clock_failed = True
+                    frame.paste(255, PROGRESS_BOX)
+                if PARTIAL_REFRESH_ENABLED or keep_awake:
                     try:
                         epd.sleep()
                     except Exception:
@@ -1107,6 +1198,8 @@ class BoardData:
 def refresh_delay(started, success):
     if not success:
         return DISPLAY_RECOVERY_SLEEP
+    if MINUTE_CLOCK:
+        return 60 - time.time() % 60
     if PARTIAL_REFRESH_ENABLED:
         return max(DISPLAY_RECOVERY_SLEEP, 60 - time.time() % 60)
     # Anchor to the beginning of the cycle. Slow network or panel operations
@@ -1124,14 +1217,13 @@ def main():
     data = BoardData()
     panel = Panel()
     next_log = time.monotonic() + STATUS_LOG_INTERVAL
-    logging.info("Statusboard starting, partial refresh enabled=%s", PARTIAL_REFRESH_ENABLED)
+    logging.info("Statusboard starting, partial=%s minute clock=%s", PARTIAL_REFRESH_ENABLED, MINUTE_CLOCK)
     try:
         with ThreadPoolExecutor(max_workers=4) as pool:
             while True:
                 started = time.monotonic()
                 try:
-                    frame = data.render(pool, started)
-                    success = panel.refresh(epd, frame, started)
+                    success = panel.update(epd, data, pool, started)
                 except Exception as exc:
                     logging.error("Refresh failed: %s", type(exc).__name__)
                     success = False
@@ -1142,7 +1234,7 @@ def main():
     except KeyboardInterrupt:
         logging.info("Stopping statusboard")
     finally:
-        if PARTIAL_REFRESH_ENABLED:
+        if PARTIAL_REFRESH_ENABLED or (MINUTE_CLOCK and not panel.clock_failed):
             try:
                 epd.sleep()
             except Exception:
