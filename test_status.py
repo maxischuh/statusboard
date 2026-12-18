@@ -99,6 +99,25 @@ class PanelTests(unittest.TestCase):
                 self.assertEqual(len(positions), 10)
                 self.assertEqual(positions[:5], positions[5:])
 
+    def test_weather_only_shows_distinct_metrics_and_preserves_alerts(self):
+        draw = status.ImageDraw.Draw(Image.new("L", (800, 480), 255))
+        rain = [1] + [0] * 12
+        weather = {"temp": 20, "feels": 20.2, "code": 2, "forecast": {"precipitation": rain}}
+
+        def labels(start=None, error=None):
+            with patch.object(status, "label") as render:
+                status.draw_weather(draw, weather, start, error, 1000)
+                return [call.args[3] for call in render.call_args_list]
+
+        self.assertFalse(any("Gefühlt" in t or "mm" in t for t in labels()))
+        weather["feels"] = 17
+        rain[1] = 1.5
+        wet = labels(1000)
+        self.assertIn("Gefühlt 17°", wet)
+        self.assertIn("1,5 mm / 12 h", wet)
+        self.assertIn("Regen jetzt", wet)
+        self.assertIn("Wetterupdate fehlt", labels(error=True))
+
     def test_precipitation_intervals(self):
         amounts = [1] + [0] * 9
         intervals = {"time": [900 * i for i in range(10)], "precipitation": amounts}

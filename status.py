@@ -146,14 +146,13 @@ def _load_font(size, weight=540, roundness=65, optical=14):
 
 FONT_TIME = _load_font(108, 680, 100, 32)
 FONT_TEMP = _load_font(78, 620, 98, 32)
-FONT_TITLE = _load_font(27, 710, 92, 22)
-FONT_HEADING = _load_font(24, 680, 85, 20)
-FONT_BODY = _load_font(22, 490, 65, 17)
+FONT_HEADING = _load_font(22, 710, 85, 20)
+FONT_BODY = _load_font(21, 480, 65, 17)
 FONT_CAPTION = _load_font(19)
 FONT_SMALL = _load_font(17, 550, 68)
 FONT_DATE = _load_font(21, 570, 76)
-FONT_BADGE = _load_font(20, 690, 82)
-FONT_DEPARTURE = _load_font(24, 675, 84, 20)
+FONT_BADGE = _load_font(18, 660, 82)
+FONT_DEPARTURE = _load_font(23, 635, 84, 20)
 
 
 WMO_DE = {
@@ -197,7 +196,7 @@ def de_date_local(now_ts=None) -> str:
     weekdays = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
     months = ("Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August",
               "September", "Oktober", "November", "Dezember")
-    return f"{weekdays[date.weekday()]}, {date.day}. {months[date.month - 1]} {date.year}"
+    return f"{weekdays[date.weekday()]}, {date.day}. {months[date.month - 1]}"
 
 
 def disable_raspberry_pi_status_leds(*, force=False) -> bool:
@@ -600,15 +599,6 @@ def draw_time(draw, y, timestamp, *, large=False):
         label(draw, x, y - lift, digit, font, align="m")
 
 
-def draw_train(draw, x, y):
-    draw.rounded_rectangle((x - 12, y - 14, x + 12, y + 9), radius=5, fill=0)
-    draw.rounded_rectangle((x - 9, y - 10, x + 9, y - 2), radius=2, fill=255)
-    for offset in (-7, 7):
-        a = x + offset
-        draw.ellipse((a - 2, y + 2, a + 2, y + 6), fill=255)
-        draw.line((a, y + 8, x + offset * 1.6, y + 14), fill=0, width=3)
-
-
 def draw_weather_icon(draw, x, y, code, day):
     if code not in WMO_DE:
         return
@@ -675,7 +665,7 @@ def draw_forecast(draw, forecast, now_ts):
         if i % 3 == 0:
             stamp = times[i] if i < len(times) else now_ts + 3600 * i
             hour = datetime.fromtimestamp(stamp).strftime("%H")
-            label(draw, x, 456, hour + "h", FONT_SMALL, align="m")
+            label(draw, x, 456, hour, FONT_SMALL, align="m")
         if 0 < i < len(rain) and rain[i] is not None and math.isfinite(rain[i]) and rain[i] > 0:
             height = max(2, round(19 * rain[i] / peak))
             draw.rectangle((x - 16, 436 - height, x - 5, 436), fill=0)
@@ -683,8 +673,6 @@ def draw_forecast(draw, forecast, now_ts):
             y = round(394 - (temps[i] - middle) * 34 / span)
             segment.append((x, y))
             if i % 3 == 0:
-                for tick in range(433, y + 6, -5):
-                    draw.point((x, tick), fill=0)
                 draw.ellipse((x - 4, y - 4, x + 4, y + 4), fill=0)
                 label(draw, x, y - 18, f"{round(temps[i])}°", FONT_CAPTION, align="m")
         else:
@@ -697,27 +685,25 @@ def draw_forecast(draw, forecast, now_ts):
 
 
 def draw_weather(draw, weather, rain_start, err, now_ts):
-    draw_time(draw, 110, now_ts, large=True)
+    draw_time(draw, 105, now_ts, large=True)
     if not weather:
         label(draw, 169, 255, "Wetter nicht verfügbar", align="m")
-        label(draw, 169, 292, "Neuer Versuch folgt", FONT_CAPTION, align="m")
         return
     code = weather.get("code")
-    draw_weather_icon(draw, 87, 211, code, weather.get("is_day") != 0)
+    draw_weather_icon(draw, 87, 208, code, weather.get("is_day") != 0)
     temp, feels, wind = (weather.get(k) for k in ("temp", "feels", "wind"))
-    label(draw, 229, 210, f"{round(temp)}°" if temp is not None else "–", FONT_TEMP, align="m")
+    label(draw, 229, 207, f"{round(temp)}°" if temp is not None else "–", FONT_TEMP, align="m")
     label(draw, 169, 266, WMO_DE.get(code, "Wetter unbekannt"), FONT_HEADING, align="m", width=306)
     metrics = []
-    if feels is not None:
+    if feels is not None and (temp is None or round(feels) != round(temp)):
         metrics.append(f"Gefühlt {round(feels)}°")
     if wind is not None:
         metrics.append(f"Wind {round(wind)} km/h")
     label(draw, 169, 294, "  ·  ".join(metrics), FONT_CAPTION, align="m", width=300)
-    draw.line((21, 315, 317, 315), fill=0)
     if err:
         summary = "Wetterupdate fehlt"
     elif rain_start is None:
-        summary = "2 Std. trocken"
+        summary = ""
     else:
         kind = "Schnee" if code in (71, 73, 75, 77, 85, 86) else "Regen"
         start = time.strftime("%H:%M", time.localtime(rain_start))
@@ -726,22 +712,25 @@ def draw_weather(draw, weather, rain_start, err, now_ts):
     # Precipitation is accumulated over the preceding hour. Skip the first,
     # already elapsed interval when summing the next twelve.
     rain = (forecast.get("precipitation") or [])[1:FORECAST_HOURS]
-    label(draw, 21, 333, "12 h", FONT_BADGE)
-    if len(rain) == 12 and all(isinstance(v, (int, float)) and math.isfinite(v) for v in rain):
-        draw_drop(draw, 77, 332)
-        total = sum(rain)
-        amount = f"{total:.1f}".replace(".", ",") if total else "0"
-        label(draw, 90, 333, amount + " mm", FONT_SMALL, width=82)
-    label(draw, 316, 333, summary, FONT_SMALL, align="r", width=144)
+    complete = len(rain) == FORECAST_HOURS - 1 and all(
+        isinstance(v, (int, float)) and math.isfinite(v) for v in rain
+    )
+    total = sum(rain) if complete else 0
+    if total > 0:
+        draw_drop(draw, 30, 331)
+        amount = f"{total:.1f}".replace(".", ",")
+        label(draw, 44, 332, amount + " mm / 12 h", FONT_SMALL, width=131)
+    if summary:
+        label(draw, 316, 332, summary, FONT_SMALL, align="r", width=138)
     draw_forecast(draw, forecast, now_ts)
 
 
 def draw_commutes(draw, estimates, now_ts):
     top = 465 - 39 - len(estimates) * 38
-    draw.line((361, top, 778, top), fill=0, width=3)
+    draw.line((361, top, 778, top), fill=0, width=2)
     label(draw, 361, top + 20, "Arbeitsweg", FONT_HEADING)
     live_count = sum(item.traffic for item in estimates)
-    source = "ohne Live-Verkehr"
+    source = "Offline"
     if live_count:
         checked = max(item.checked_at for item in estimates if item.traffic)
         source = "TomTom " + time.strftime("%H:%M", time.localtime(checked))
@@ -765,37 +754,34 @@ def draw_commutes(draw, estimates, now_ts):
 
 def draw_departures(draw, boards, now_ts, commutes=()):
     bottom = draw_commutes(draw, commutes, now_ts) if commutes else 463
-    draw_train(draw, 373, 29)
-    label(draw, 398, 27, "Abfahrten", FONT_TITLE)
     if not boards:
         message = "Abfahrten ausgeblendet" if boards is None else "Keine Haltestelle eingerichtet"
-        label(draw, 570, (bottom + 58) // 2, message, align="m")
+        label(draw, 570, bottom // 2, message, align="m")
         return
-    label(draw, 778, 28, "Zeiten ca.", FONT_CAPTION, align="r")
-    section_height = (bottom - 58) // len(boards)
-    compact = section_height < 124
-    row_step, first, half_badge = (29, 46, 12) if compact else (39, 63, 14)
+    section_height = (bottom - 5) // len(boards)
+    compact = section_height < 130
+    row_step, first, half_badge = (34, 55, 13) if compact else (39, 62, 14)
     for i, board in enumerate(boards):
-        top = 58 + i * section_height
+        top = 5 + i * section_height
         if i:
             draw.line((361, top, 778, top), fill=0)
         heading = board.stop or "Nächste Fahrten"
-        heading_y = top + (16 if compact else 23)
-        label(draw, 362, heading_y, heading, FONT_BADGE if compact else FONT_HEADING, width=310)
+        heading_y = top + 22
+        label(draw, 362, heading_y, heading, FONT_HEADING, width=310 if board.failed else 416)
         if board.failed:
             label(draw, 778, heading_y, "Offline", FONT_SMALL, align="r")
         available = board.upcoming(now_ts)
         if not available:
-            message = "Daten nicht verfügbar" if board.failed else "Keine passenden Abfahrten"
+            message = "Keine Daten" if board.failed else "Keine Abfahrten"
             label(draw, 362, top + 67, message, FONT_CAPTION)
             continue
         limit = 1 + (section_height - first - half_badge - 3) // row_step
         for index, row in enumerate(available[:limit]):
             y = top + first + index * row_step
-            draw.rounded_rectangle((361, y - half_badge, 420, y + half_badge), radius=4, fill=0)
+            draw.rounded_rectangle((361, y - half_badge, 415, y + half_badge), radius=6, fill=0)
             font = FONT_BADGE if len(row["line"]) <= 3 else FONT_SMALL
-            label(draw, 391, y - 1, row["line"], font, align="m", ink=255, width=55)
-            label(draw, 433, y, row["destination"], width=265)
+            label(draw, 388, y - 1, row["line"], font, align="m", ink=255, width=50)
+            label(draw, 428, y, row["destination"], width=270)
             draw_time(draw, y, row["at"])
 
 
@@ -805,8 +791,7 @@ def draw_dashboard(img, weather, rain_start, weather_err, boards, now_ts, commut
     date = de_date_local(now_ts)
     date_font = FONT_DATE if text_width(draw, date, FONT_DATE) <= 308 else FONT_CAPTION
     label(draw, 169, 28, date, date_font, align="m")
-    draw.line((21, 54, 778, 54), fill=0, width=3)
-    draw.line((339, 71, 339, 464), fill=0, width=2)
+    draw.line((339, 17, 339, 464), fill=0)
     draw_weather(draw, weather, rain_start, weather_err, now_ts)
     draw_departures(draw, boards, now_ts, commutes)
     # Threshold antialiased glyph coverage once, without dithering the panel.

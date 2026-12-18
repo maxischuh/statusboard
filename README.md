@@ -1,6 +1,8 @@
 # My E-Ink Statusboard
 
-The Waveshare 7.5" V2 panel displays a German-language clock, local weather and upcoming departures. The one-bit forecast shows temperatures along the curve and hourly precipitation as bars. The droplet marks the total over the twelve forecast hours.
+The Waveshare 7.5" V2 panel displays a German-language clock, local weather and upcoming departures. The one-bit forecast shows temperatures along the curve and hourly precipitation as bars. The droplet appears for measurable precipitation and shows the twelve-hour total.
+
+[Release notes](CHANGELOG.md)
 
 ## Setup and privacy
 

@@ -1,0 +1,12 @@
+# Release notes
+
+## 2026-12-18 · A clearer e-paper display
+
+- The clock and temperature use rounded Allo numerals. Station names carry more weight than destinations, and departure and arrival times share a fixed column.
+- Each stop gets more space. The date drops the year, and the forecast drops repeated hour suffixes and dotted guides.
+- The board hides zero precipitation totals and shows the feels-like temperature only when it differs after rounding. Rain and snow alerts, stale weather warnings and gate warnings remain visible.
+- **Offline** under Arbeitsweg means travel times use configured estimates. When only one route falls back, an asterisk marks it.
+
+### Updating the Pi
+
+Keep your existing private settings and traffic key. Run `git pull --ff-only` from the project directory and restart the service with `sudo systemctl restart statusboard.service`. This layout update leaves refresh intervals and traffic limits unchanged.
